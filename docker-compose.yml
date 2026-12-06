@@ -1,0 +1,49 @@
+name: ai-chat-app
+
+services:
+  backend:
+    build:
+      context: ./backend
+    image: ai-chat-app-backend:local
+    environment:
+      # 容器内访问宿主机上的 Ollama / rag-agent-kb
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      KB_BASE_URL: http://host.docker.internal:8000
+      CORS_ORIGINS: '["http://localhost:8080","http://127.0.0.1:8080"]'
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - chat-data:/app/data
+    ports:
+      - "8100:8100"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/', timeout=5)"
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+    image: ai-chat-app-frontend:local
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "8080:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  chat-data:

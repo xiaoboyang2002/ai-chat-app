@@ -3,7 +3,7 @@
 一个可本地运行的 ChatGPT 式聊天应用：Vue3 前端 + FastAPI 后端 + Ollama 本地模型，
 支持 SSE 流式输出、停止生成、重新生成、多会话持久化，以及可选的**知识库模式**（直接调项目一 `rag-agent-kb` 的 `/chat`，回答带引用来源）。
 
-> 项目一讲“检索怎么做准”，项目二讲“流式怎么打通、前后端怎么协作”。两台服务都跑在本机，无 Docker、无付费 API。
+> 项目一讲“检索怎么做准”，项目二讲“流式怎么打通、前后端怎么协作”。默认本机直跑，也提供 Docker Compose 部署；无付费 API。
 
 ![普通模式与代码块](docs/screenshots/02-chat-code.png)
 
@@ -16,7 +16,7 @@
 | P3 | 流式联调：打字机、停止生成、重新生成、知识库来源 | ✅ |
 | P4 | 体验细节：代码块复制、编辑重发、模型参数面板、移动端适配 | ✅ |
 | P5 | 工程化：前端组件测试、一键脚本、截图与演示稿 | ✅ |
-| P6 | 部署：Dockerfile + docker-compose（本机未装 Docker，配置写好不实跑） | 待做 |
+| P6 | 部署：Dockerfile + docker-compose（本机未装 Docker，配置写好不实跑） | ✅ 配置完成，未实跑 |
 
 ## 2. 架构
 
@@ -49,6 +49,7 @@ flowchart LR
 ```
 ai-chat-app/
 ├── backend/
+│   ├── Dockerfile                  # 后端镜像：python:3.12-slim + uvicorn
 │   ├── app/
 │   │   ├── main.py                 # FastAPI 入口（CORS / lifespan / 路由）
 │   │   ├── config.py               # pydantic-settings 读 .env
@@ -68,6 +69,8 @@ ai-chat-app/
 │   ├── scripts/                    # smoke_backend / test_stop / check_kb_conv
 │   └── requirements.txt
 ├── frontend/
+│   ├── Dockerfile                  # 前端镜像：Node 构建 + nginx 托管
+│   ├── nginx.conf                  # SPA 回退 + /api 反代 + SSE 关闭缓冲
 │   ├── src/
 │   │   ├── api.ts                  # fetch + 手写 SSE 解析
 │   │   ├── stores/chat.ts          # Pinia：会话、消息、流式状态
@@ -78,6 +81,7 @@ ai-chat-app/
 │   ├── vitest.config.ts
 │   └── package.json
 ├── scripts/                        # run_dev.ps1 / stop_all.ps1
+├── docker-compose.yml              # backend + frontend 两个服务
 ├── docs/
 │   ├── DEMO.md                     # 三分钟演示脚本 + 追问 Q&A
 │   └── screenshots/                # 演示截图
@@ -108,6 +112,47 @@ uvicorn app.main:app --port 8000
 ```
 
 或直接 `powershell -File scripts\run_dev.ps1` 一次起三个服务（幂等，已在运行的端口会跳过），`scripts\stop_all.ps1` 全部停止；脚本结束会打印 8000/8100/5173 的健康检查结果。
+
+### 4.1 Docker Compose（可选）
+
+本机没装 Docker 时按上面的方式直跑即可。装了 Docker 后可以用两个容器启动：
+
+```powershell
+docker compose up -d --build
+# 前端：http://localhost:8080
+# 后端 Swagger：http://localhost:8100/docs
+docker compose ps
+docker compose logs -f backend
+```
+
+停止：
+
+```powershell
+docker compose down          # 保留会话数据卷 chat-data
+docker compose down -v       # 连数据一起删
+```
+
+容器里的后端通过 `host.docker.internal` 访问宿主机服务，所以：
+
+1. Ollama 需要监听所有网卡，否则容器连不上：
+
+```powershell
+setx OLLAMA_HOST "0.0.0.0:11434"
+# 重启 Ollama 后生效
+```
+
+2. 知识库模式同理，项目一用 `--host 0.0.0.0` 启动：
+
+```powershell
+cd ..\..\rag-agent-kb
+uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+不启动项目一也能用普通聊天，只是 `/api/health` 的 `kb` 为 `false`。
+
+`docker-compose.yml` 已把 `OLLAMA_BASE_URL` 和 `KB_BASE_URL` 指向宿主机；端口或模型不同时改 `environment` 里的值。会话 SQLite 存在命名卷 `chat-data`，`docker compose down` 不会丢。
+
+> 说明：本机未安装 Docker，以上配置只做了语法和文件结构校验，未实际构建镜像；首次 `docker compose up` 如遇网络或端口问题，按 `docker compose logs` 排查。
 
 ## 5. 接口
 
@@ -189,3 +234,4 @@ npm run capture                      # 重新生成 docs/screenshots 演示截�
 - 前端 Markdown 用 `marked` + `DOMPurify` 渲染，代码块只有语言标签和复制，没有语法高亮。
 - 移动端做了布局与交互适配，但只在 Edge 的 390×844 视口模拟验证，未上真机。
 - 首次请求要等模型加载，首 token 会到 20–60 s，与检索无关。
+- Docker Compose 配置已写好，但本机未装 Docker，未实际构建/启动验证；首次部署需确认 Ollama 监听 `0.0.0.0:11434`。
